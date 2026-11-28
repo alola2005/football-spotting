@@ -6,3 +6,4 @@ data/SoccerNet/
 __pycache__/
 *.pt
 venv/
+.pytest_cache/
