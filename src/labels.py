@@ -1,16 +1,18 @@
 import json
+import os
 
 FPS = 25
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
-# The 17 classes found in your label files (checked on 20 games).
-# 0 is reserved for background. Check the order against the class file in
-# the T-DEED repo (data/ folder) with B, because the pretrained model
-# expects its own order.
-CLASSES = ["Penalty", "Kick-off", "Goal", "Substitution", "Offside",
-           "Shots on target", "Shots off target", "Clearance", "Ball out of play",
-           "Throw-in", "Foul", "Indirect free-kick", "Direct free-kick", "Corner",
-           "Yellow card", "Red card", "Yellow->red card"]
-CLASS_TO_IDX = {c: i + 1 for i, c in enumerate(CLASSES)}
+
+def load_classes(path):
+    """One class name per line. Index 0 is reserved for background."""
+    with open(path, encoding="utf-8-sig") as f:
+        names = [l.strip() for l in f if l.strip()]
+    return names, {c: i + 1 for i, c in enumerate(names)}
+
+
+CLASSES, CLASS_TO_IDX = load_classes(os.path.join(ROOT, "data", "classes", "soccernet.txt"))
 
 # 'not applicable' (only used on 'Ball out of play') and anything else -> -1
 TEAM_TO_IDX = {"home": 0, "away": 1}

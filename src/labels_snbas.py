@@ -1,14 +1,9 @@
 import json
+import os
 
-from labels import ms_to_frame, TEAM_TO_IDX
+from labels import ms_to_frame, TEAM_TO_IDX, load_classes, ROOT
 
-# The 12 classes, in the order the challenge description lists them.
-# 0 is reserved for background. Check the order against the class file
-# in the T-DEED repo (data/ folder) with B.
-CLASSES = ["PASS", "DRIVE", "HEADER", "HIGH PASS", "OUT", "CROSS", "THROW IN",
-           "SHOT", "BALL PLAYER BLOCK", "PLAYER SUCCESSFUL TACKLE",
-           "FREE KICK", "GOAL"]
-CLASS_TO_IDX = {c: i + 1 for i, c in enumerate(CLASSES)}
+CLASSES, CLASS_TO_IDX = load_classes(os.path.join(ROOT, "data", "classes", "soccernetball.txt"))
 
 
 def parse_game(label_path):
