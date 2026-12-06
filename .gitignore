@@ -14,3 +14,4 @@ out*.json
 inference_output*
 *.mp4
 *.avi
+predictions_perfect/
