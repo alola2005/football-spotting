@@ -1,0 +1,40 @@
+{
+  "task": "snas",
+  "split": "test",
+  "pred_dir": "inference_output\\snas_test_224",
+  "tol_mode": "half",
+  "tolerances_s": [
+    1,
+    2,
+    3,
+    4,
+    5
+  ],
+  "mAP": [
+    0.014267451630288877,
+    0.03171136355394899,
+    0.05112914654183223,
+    0.06336907770128582,
+    0.07298144828978557
+  ],
+  "average_mAP": 0.04745850943927607,
+  "per_class_AP": {
+    "Penalty": 0.0,
+    "Kick-off": 0.00434623723891152,
+    "Goal": 0.005128205128205128,
+    "Substitution": 0.027541787939218253,
+    "Offside": 0.0,
+    "Shots on target": 0.002900401823589189,
+    "Shots off target": 0.0026203004048476215,
+    "Clearance": 0.007265022480585732,
+    "Ball out of play": 0.021712225011540808,
+    "Throw-in": 0.044837699828036176,
+    "Foul": 0.01730299010924895,
+    "Indirect free-kick": 0.02459808832236267,
+    "Direct free-kick": 0.03334136933461909,
+    "Corner": 0.04921730487678734,
+    "Yellow card": 0.0017350452169584336,
+    "Red card": 0.0,
+    "Yellow->red card": 0.0
+  }
+}
