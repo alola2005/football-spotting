@@ -135,11 +135,44 @@ def run_video(video_path: str, predictor, class_names, size=None, clip_len=100,
     scores = window_scores(iter_frames(video_path, size, frame_step), predictor,
                            len(class_names), clip_len, stride,
                            expected_frames=n_frames // frame_step + 1)
+    events = events_from_scores(scores, class_names, threshold, nms_window,
+                                frame_step, nms)
+    return events, scores
+
+
+def events_from_scores(scores, class_names, threshold, nms_window, frame_step=1,
+                       nms="hard"):
+    """Per-frame scores [T, C] -> events, with frames converted back to the original video.
+
+    Separate from run_video so that the (slow) model run can be done once, the
+    scores saved (--save-scores), and threshold / NMS tuned afterwards.
+    """
     pick = soft_nms_events if nms == "soft" else pick_events
     events = pick(scores, class_names, threshold, nms_window)
     for e in events:
         e.frame *= frame_step
-    return events, scores
+    return events
+
+
+def save_scores(path, scores, class_names, frame_step, video, video_fps, n_frames,
+                head, size, clip_len, stride):
+    """Save everything needed to redo the post-processing without the model."""
+    np.savez_compressed(
+        path, scores=np.asarray(scores, dtype=np.float32),
+        classes=np.array(list(class_names)), frame_step=int(frame_step),
+        video=str(video), video_fps=float(video_fps), n_frames=int(n_frames),
+        head=str(head), size=np.array(size if size else [0, 0]),
+        clip_len=int(clip_len), stride=int(stride))
+
+
+def load_scores(path):
+    """Inverse of save_scores. Returns a dict with plain Python / numpy values."""
+    with np.load(path, allow_pickle=False) as z:
+        return {"scores": z["scores"], "classes": [str(c) for c in z["classes"]],
+                "frame_step": int(z["frame_step"]), "video": str(z["video"]),
+                "video_fps": float(z["video_fps"]), "n_frames": int(z["n_frames"]),
+                "head": str(z["head"]), "size": [int(v) for v in z["size"]],
+                "clip_len": int(z["clip_len"]), "stride": int(z["stride"])}
 
 
 def main():
@@ -162,6 +195,9 @@ def main():
     p.add_argument("--nms-window", type=int, default=None,
                    help="in sampled frames (default: 12 for ball, 6 for soccernet "
                         "with soft NMS; 10 with hard NMS)")
+    p.add_argument("--save-scores", default=None, metavar="FILE.npz",
+                   help="also save the per-frame scores, so threshold and NMS can be "
+                        "tuned later with tools/rescore.py without rerunning the model")
     p.add_argument("--dummy", action="store_true", help="use the brightness stand-in")
     p.add_argument("--checkpoint", help="T-DEED checkpoint (.pt), e.g. soccernetball1")
     p.add_argument("--head", choices=["ball", "soccernet"], default="ball",
@@ -176,7 +212,9 @@ def main():
         from tdeed.model import load_pretrained
         device = "cuda" if torch.cuda.is_available() else "cpu"
         model = load_pretrained(args.checkpoint, device=device)
-        head = 0 if args.head == "ball" else 1
+        if args.head == "ball" and len(model.cfg.head_sizes) == 1:
+            raise SystemExit("this checkpoint has a single SoccerNet head; use --head soccernet")
+        head = model.resolve_head(0 if args.head == "ball" else 1)
         n_out = model.cfg.head_sizes[head] - 1
         if n_out != len(classes):
             raise SystemExit(f"--classes has {len(classes)} names but the {args.head} "
@@ -196,6 +234,11 @@ def main():
     save_predictions(args.out, args.video, events)
     print(f"frame step {frame_step}, window stride {stride}: "
           f"{len(events)} events -> {args.out}")
+    if args.save_scores:
+        n_frames, video_fps = video_info(args.video)
+        save_scores(args.save_scores, scores, classes, frame_step, args.video,
+                    video_fps, n_frames, args.head, size, args.clip_len, stride)
+        print(f"scores -> {args.save_scores}")
     top = np.argsort(-scores.max(axis=0))[:3]
     print("highest score per class (top 3): " +
           ", ".join(f"{classes[c]} {scores[:, c].max():.2f}" for c in top))

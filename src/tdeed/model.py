@@ -29,8 +29,10 @@ class Config:
     sgp_ks: int = 9
     sgp_r: int = 4
     radi_displacement: int = 4
-    # output sizes of the two heads, background included: SNBAS 12+1, SNAS 17+1
-    head_sizes: Tuple[int, int] = (13, 18)
+    # output sizes of the heads, background included. Joint-trained checkpoints
+    # (soccernetball*) have two heads, SNBAS 12+1 and SNAS 17+1; the SoccerNet-only
+    # checkpoints (soccernet, soccernet - small) have one head, (18,).
+    head_sizes: Tuple[int, ...] = (13, 18)
 
 
 class TDEED(nn.Module):
@@ -53,7 +55,12 @@ class TDEED(nn.Module):
 
         self._temp_fine = EDSGPMIXERLayers(self._d, cfg.clip_len, num_layers=cfg.n_layers,
                                            ks=cfg.sgp_ks, k=cfg.sgp_r, concat=True)
-        self._pred_fine = FC2Layers(self._d, list(cfg.head_sizes))
+        if len(cfg.head_sizes) == 2:
+            self._pred_fine = FC2Layers(self._d, list(cfg.head_sizes))
+        elif len(cfg.head_sizes) == 1:
+            self._pred_fine = FCLayers(self._d, cfg.head_sizes[0])
+        else:
+            raise ValueError("head_sizes must have 1 or 2 entries")
         if cfg.radi_displacement > 0:
             self._pred_displ = FCLayers(self._d, 1)
 
@@ -76,11 +83,21 @@ class TDEED(nn.Module):
         displ = self._pred_displ(feat).squeeze(-1)
         return self._pred_fine(feat), displ
 
+    def resolve_head(self, head: int) -> int:
+        """Index into head_sizes: 0 or 1 for a two-head model, always 0 for one head."""
+        if len(self.cfg.head_sizes) == 1:
+            return 0
+        if head not in (0, 1):
+            raise ValueError("head must be 0 (ball) or 1 (soccernet)")
+        return head
+
     @torch.no_grad()
     def predict(self, clip, head: int = 0):
         """clip: [T, H, W, 3] uint8/float RGB (or already [B, T, 3, H, W]).
 
         head 0 = ball actions (12 classes), head 1 = SoccerNet (17 classes).
+        A single-head model (SoccerNet-only checkpoints) has only head 0 and
+        ignores the argument: its one head is the SoccerNet one.
         Returns [T, n_classes] probabilities, background column removed, with
         each frame's scores moved to the frame of the predicted event.
         """
@@ -90,16 +107,61 @@ class TDEED(nn.Module):
             x = x.permute(0, 3, 1, 2).unsqueeze(0)
         x = x.float().to(next(self.parameters()).device)
         logits, displ = self(x)
-        a = 0 if head == 0 else self.cfg.head_sizes[0]
+        head = self.resolve_head(head)
+        a = sum(self.cfg.head_sizes[:head])
         b = a + self.cfg.head_sizes[head]
         probs = torch.softmax(logits[:, :, a:b], dim=2)
         probs = apply_displacement(probs, displ)
         return probs[0, :, 1:].cpu().numpy()
 
 
-def load_pretrained(path: str, cfg: Config = Config(), device: str = 'cpu') -> TDEED:
-    """Build the model and load a released checkpoint, failing on ANY mismatch."""
-    model = TDEED(cfg)
+def infer_config(state: dict) -> Config:
+    """Work out the model settings from a checkpoint's tensors, so any released
+    checkpoint can be loaded without knowing its config file.
+
+    Read from the weights: clip length and feature size (temp_enc), number of
+    layers (count of SGP-Mixer blocks), SGP kernel size and branching factor
+    (kernel sizes of the first SGP block), number and size of the class heads,
+    and whether a displacement head exists. Not stored in the weights: the
+    displacement radius (unused at inference).
+    """
+    clip_len, d = state['temp_enc'].shape
+    arch = {368: 'rny002_gsf', 768: 'rny008_gsf'}.get(d)
+    if arch is None:
+        raise ValueError(f"unknown feature size {d}; only RegNetY-002 (368) and -008 (768)")
+    n_layers = len({k.split('.')[2] for k in state if k.startswith('_temp_fine._sgpMixer.')})
+    ks = state['_temp_fine._sgp.0.psi.weight'].shape[-1]
+    up = state['_temp_fine._sgp.0.convkw.weight'].shape[-1]
+    r = None
+    for cand in [x / 2 for x in range(2, 21)]:                 # 1.0 .. 10.0
+        u = round((ks + 1) * cand)
+        u = u + 1 if u % 2 == 0 else u
+        if u == up:
+            r = cand
+            break
+    if r is None:
+        raise ValueError(f"cannot match SGP kernel sizes ks={ks}, up={up}")
+    if '_pred_fine._fc1._fc_out.weight' in state:
+        heads = (state['_pred_fine._fc1._fc_out.weight'].shape[0],
+                 state['_pred_fine._fc2._fc_out.weight'].shape[0])
+    elif '_pred_fine._fc_out.weight' in state:
+        heads = (state['_pred_fine._fc_out.weight'].shape[0],)
+    else:
+        raise ValueError("no class head found in the checkpoint")
+    displ = 3 if '_pred_displ._fc_out.weight' in state else 0
+    return Config(feature_arch=arch, clip_len=int(clip_len), n_layers=n_layers,
+                  sgp_ks=int(ks), sgp_r=int(r) if float(r).is_integer() else r,
+                  radi_displacement=displ, head_sizes=heads)
+
+
+def load_pretrained(path: str, cfg: Config = None, device: str = 'cpu') -> TDEED:
+    """Build the model and load a released checkpoint, failing on ANY mismatch.
+
+    Without `cfg` the settings are read from the checkpoint itself (infer_config).
+    """
     state = torch.load(path, map_location='cpu', weights_only=True)
+    if cfg is None:
+        cfg = infer_config(state)
+    model = TDEED(cfg)
     model.load_state_dict(state, strict=True)
     return model.to(device).eval()
