@@ -15,3 +15,7 @@ inference_output*
 *.mp4
 *.avi
 predictions_perfect/
+results/*.csv
+*.zip
+*.npz
+*.npy
